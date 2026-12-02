@@ -621,6 +621,9 @@ def _selftest():
     import rapidocr  # noqa
     import os as _os
     import psutil  # noqa
+    import truststore  # noqa
+    import certifi
+    assert os.path.exists(certifi.where())
     assert _os.path.exists(asset("proccap.exe")), "缺少 proccap.exe"
     # sherpa-onnx 與 onnxruntime 同時載入要能共存（讀畫面＋聽聲音切換時會在同一個程式裡）
     vc = sherpa_onnx.VadModelConfig()
