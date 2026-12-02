@@ -13,7 +13,11 @@ def asset(name: str) -> str:
     return str(_BASE / "assets" / name)
 
 
-DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "LiveSubtitlePC"
+if sys.platform == "darwin" and "LOCALAPPDATA" not in os.environ:
+    DATA_DIR = Path.home() / "Library" / "Application Support" / "LiveSubtitleMac"
+else:
+    DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "LiveSubtitlePC"
+IS_MAC = sys.platform == "darwin"
 MODEL_DIR = DATA_DIR / "models"
 TRANSCRIPT_DIR = DATA_DIR / "transcripts"
 EXPORT_DIR = Path.home() / "Documents" / APP_NAME

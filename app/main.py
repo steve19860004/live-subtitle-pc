@@ -19,6 +19,23 @@ from .overlay import FONTS, SubtitleWindow
 from .paths import APP_NAME, EXPORT_DIR, VERSION, asset
 from .translate import Translator, lang_of
 
+IS_MAC = sys.platform == "darwin"
+UI_FONT = "PingFang TC" if IS_MAC else "Microsoft JhengHei UI"
+HK = "⌃⌥Z" if IS_MAC else "Ctrl+Alt+Z"                        # 按鈕上的短寫法
+HK_LONG = "Control + Option + Z（⌃⌥Z）" if IS_MAC else "Ctrl + Alt + Z"
+TRAY = "螢幕上方選單列" if IS_MAC else "右下角工作列"
+TRAY_SHORT = "選單列" if IS_MAC else "右下角"
+EDITION = "Mac 版" if IS_MAC else "電腦版"
+
+
+def open_folder(path):
+    if IS_MAC:
+        import subprocess
+        subprocess.Popen(["open", str(path)])
+    else:
+        os.startfile(str(path))
+
+
 SUPPORT_URL = "https://steve19860004.github.io/timeline-macrodroid-guide/support.html?app=subtitlepc"
 ISSUE_URL = "https://github.com/steve19860004/live-subtitle-pc/issues/new/choose"
 
@@ -60,8 +77,24 @@ class Controller:
         self.own_timer = QTimer(interval=300, timeout=self._update_own)
         self.own_timer.start()
         threading.Thread(target=self._translate_worker, daemon=True).start()
+        self.hotkey_ok = None  # None＝沒開快捷鍵
         if self.cfg["hotkey"]:
-            hotkey.start(lambda: self.b.toggle.emit())
+            self.hotkey_ok = hotkey.start(self._on_hotkey)
+            self._hk_log(f"register {'ok' if self.hotkey_ok else 'FAILED'}")
+
+    def _hk_log(self, msg):
+        """快捷鍵紀錄：方便查「按了沒反應」是沒收到按鍵，還是收到了但畫面沒變"""
+        try:
+            import time as _t
+            from .paths import DATA_DIR
+            with open(DATA_DIR / "hotkey.log", "a", encoding="utf-8") as f:
+                f.write(f"{_t.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+        except Exception:
+            pass
+
+    def _on_hotkey(self):
+        self._hk_log(f"pressed (running={self.running}, alive={self.alive})")
+        self.b.toggle.emit()
 
     # ---------- 開關 ----------
     def toggle(self):
@@ -120,7 +153,10 @@ class Controller:
             self.asr.paused = True
         if self.screen:
             self.screen.paused = True
-        self.sub.hide()
+        # 先顯示一下「已暫停」再藏起來，按快捷鍵時才看得出有反應
+        self.sub.show()
+        self.sub.notice(f"字幕已暫停（按 {HK} 繼續）")
+        QTimer.singleShot(1500, lambda: None if self.running else self.sub.hide())
         self.b.state.emit()
 
     def resume(self):
@@ -199,7 +235,7 @@ def make_icon(on=False):
     p.setBrush(QColor("#E0A800") if on else QColor("#3A3A3A"))
     p.setPen(QColor("white"))
     p.drawEllipse(3, 3, 58, 58)
-    f = QFont("Microsoft JhengHei UI")
+    f = QFont(UI_FONT)
     f.setPixelSize(34)
     f.setBold(True)
     p.setFont(f)
@@ -215,11 +251,11 @@ class Panel(QWidget):
         self.c = c
         c.panel = self
         cfg = c.cfg
-        self.setWindowTitle(f"{APP_NAME} 電腦版 v{VERSION}")
+        self.setWindowTitle(f"{APP_NAME} {EDITION} v{VERSION}")
         self.setWindowIcon(make_icon(True))
         self.resize(520, 820)
         self.setStyleSheet("""
-            QWidget{font-family:'Microsoft JhengHei UI';font-size:14px}
+            QWidget{font-family:'%s';font-size:14px}
             QGroupBox{font-weight:bold;color:#B07F00;border:1px solid #ddd;border-radius:10px;margin-top:14px;padding:12px 10px 8px}
             QGroupBox::title{subcontrol-origin:margin;left:10px;padding:0 4px}
             QPushButton{padding:8px;border-radius:8px;background:#E9EDF2;color:#1A1A1A;border:1px solid #C5CCD6}
@@ -229,7 +265,7 @@ class Panel(QWidget):
             QPushButton#main{background:#E0A800;color:#1A1A1A;font-size:16px;font-weight:bold;padding:12px;border:none}
             QPushButton#main:hover{background:#F0B800}
             QLabel#hint{color:#8A8F96;font-size:12.5px}
-        """)
+        """ % UI_FONT)
         outer = QVBoxLayout(self)
         scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
         body = QWidget()
@@ -250,8 +286,8 @@ class Panel(QWidget):
         gl.addWidget(self.status)
         gl.addWidget(self.btn)
         gl.addWidget(self.stop_btn)
-        gl.addWidget(hint("快捷鍵：在任何程式按 <b>Ctrl + Alt + Z</b> 開／關字幕；也可以點右下角工作列的「字」圖示。\n"
-                          "字幕條可以用滑鼠拖曳位置。關掉這個視窗會縮到右下角，不會結束程式。"))
+        gl.addWidget(hint(f"快捷鍵：在任何程式按 <b>{HK_LONG}</b> 開／關字幕；也可以點{TRAY}的「字」圖示。\n"
+                          f"字幕條可以用滑鼠拖曳位置。關掉這個視窗會縮到{TRAY_SHORT}，不會結束程式。"))
         v.addWidget(g)
 
         # ② 模型
@@ -313,7 +349,8 @@ class Panel(QWidget):
         al.addLayout(row2)
         al.addWidget(hint("選「整台電腦」就是全部聲音都翻。選某個程式就只翻它的聲音（例如只翻 Chrome，不翻 Spotify 的音樂）。"
                           "清單是目前有開著聲音的程式，找不到就先讓它播放再按「重新整理」。"
-                          "需要 Windows 11（或 Windows 10 build 20348 以上），不支援時會自動改回整台電腦。"))
+                          + ("需要 macOS 14.2 以上。第一次開字幕時，請允許本程式的「系統錄音」權限。" if IS_MAC else
+                             "需要 Windows 11（或 Windows 10 build 20348 以上），不支援時會自動改回整台電腦。")))
         self.app_pick.activated.connect(
             lambda i: i >= 0 and self.set_restart("only_proc", self.app_pick.itemData(i) or ""))
         self.app_pick.completer().activated[str].connect(self._app_from_text)
@@ -405,7 +442,7 @@ class Panel(QWidget):
             row.addWidget(QPushButton(t, clicked=lambda _=False, k=k: self.export(k)))
         gl.addLayout(row)
         gl.addWidget(QPushButton("打開匯出資料夾", clicked=lambda: (EXPORT_DIR.mkdir(parents=True, exist_ok=True),
-                                                                 os.startfile(str(EXPORT_DIR)))))
+                                                                 open_folder(EXPORT_DIR))))
         gl.addWidget(hint("存到「文件 → 即時繁中字幕」。時間從開始字幕起算，SRT 搭配原影片時可能需在播放器調整延遲。"))
         v.addWidget(g)
 
@@ -476,7 +513,7 @@ class Panel(QWidget):
         if i >= 0:
             self.app_pick.setCurrentIndex(i)
             self.set_restart("only_proc", self.app_pick.itemData(i) or "")
-        elif text.lower().endswith(".exe"):  # 清單裡還沒有（程式還沒出聲）：直接用打的程式名稱
+        elif text.lower().endswith(".exe") or (IS_MAC and "." in text and " " not in text):  # 清單裡還沒有（程式還沒出聲）：直接用打的程式名稱
             self.set_restart("only_proc", text)
             self.fill_apps()
 
@@ -486,11 +523,12 @@ class Panel(QWidget):
         self.app_pick.blockSignals(True)
         self.app_pick.clear()
         self.app_pick.addItem("要聽的聲音：整台電腦（全部）", "")
-        names = audio_apps()
-        if cur and cur not in names:
-            names.insert(0, cur)
-        for n in names:
-            self.app_pick.addItem(f"只聽：{n}", n)
+        # Windows：程式名稱清單；macOS：[(bundleID, 顯示名稱)]
+        names = [n if isinstance(n, tuple) else (n, n) for n in audio_apps()]
+        if cur and all(cur != d for d, _ in names):
+            names.insert(0, (cur, cur))
+        for d, label in names:
+            self.app_pick.addItem(f"只聽：{label}", d)
         self.app_pick.setCurrentIndex(max(0, self.app_pick.findData(cur)))
         self.app_pick.blockSignals(False)
 
@@ -553,13 +591,15 @@ class Panel(QWidget):
         c = self.c
         if c.running:
             self.status.setText(f"● 字幕執行中（{LANG_LABEL[c.cfg['lang']]} → 繁中）")
-            self.btn.setText("暫停字幕（Ctrl+Alt+Z）")
+            self.btn.setText(f"暫停字幕（{HK}）")
         elif c.alive:
             self.status.setText("● 字幕暫停中")
-            self.btn.setText("繼續字幕（Ctrl+Alt+Z）")
+            self.btn.setText(f"繼續字幕（{HK}）")
         else:
             self.status.setText("字幕未開啟")
-            self.btn.setText("開始上字幕（Ctrl+Alt+Z）")
+            self.btn.setText(f"開始上字幕（{HK}）")
+        if c.hotkey_ok is False:
+            self.status.setText(self.status.text() + f"\n⚠️ 快捷鍵 {HK} 註冊失敗（可能被其他程式佔用），請用按鈕或{TRAY}圖示")
         self.stop_btn.setVisible(c.alive)
         self.act_toggle.setText(self.btn.text())
         self.tray.setIcon(make_icon(c.running))
@@ -591,7 +631,7 @@ class Panel(QWidget):
     def closeEvent(self, e):
         e.ignore()
         self.hide()
-        self.tray.showMessage(APP_NAME, "已縮到右下角，按 Ctrl+Alt+Z 開關字幕", make_icon(True), 3000)
+        self.tray.showMessage(APP_NAME, f"已縮到{TRAY_SHORT}，按 {HK} 開關字幕", make_icon(True), 3000)
 
     def quit(self):
         self.c.stop()
@@ -601,7 +641,11 @@ class Panel(QWidget):
 
 def selftest():
     """CI 用：確認所有元件都能載入（結果寫到 selftest.log，用結束碼回報）"""
-    log = os.path.join(os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else ".", "selftest.log")
+    if IS_MAC and getattr(sys, "frozen", False):  # .app 內部不能寫（會破壞簽章）
+        from .paths import DATA_DIR
+        log = str(DATA_DIR / "selftest.log")
+    else:
+        log = os.path.join(os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else ".", "selftest.log")
     try:
         _selftest()
         open(log, "w", encoding="utf-8").write("ok\n")
@@ -616,12 +660,17 @@ def _selftest():
     import ctranslate2  # noqa
     import sentencepiece  # noqa
     import sherpa_onnx  # noqa
-    import soundcard  # noqa
+    if not IS_MAC:
+        import soundcard  # noqa
     import mss  # noqa
     import rapidocr  # noqa
     import os as _os
     import psutil  # noqa
-    assert _os.path.exists(asset("proccap.exe")), "缺少 proccap.exe"
+    if IS_MAC:
+        assert _os.access(asset("maccap"), _os.X_OK), "缺少 maccap"
+        assert _os.access(asset("mactr"), _os.X_OK), "缺少 mactr"
+    else:
+        assert _os.path.exists(asset("proccap.exe")), "缺少 proccap.exe"
     # sherpa-onnx 與 onnxruntime 同時載入要能共存（讀畫面＋聽聲音切換時會在同一個程式裡）
     vc = sherpa_onnx.VadModelConfig()
     vc.silero_vad.model = asset("silero_vad.onnx")

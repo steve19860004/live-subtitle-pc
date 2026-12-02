@@ -70,7 +70,8 @@ import subprocess  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 from app.screen import make_engine  # noqa: E402
 
-font_path = subprocess.run(["fc-match", "-f", "%{file}", ":lang=ja"], capture_output=True, text=True).stdout
+import os  # noqa: E402
+font_path = os.environ.get("E2E_FONT") or subprocess.run(["fc-match", "-f", "%{file}", ":lang=ja"], capture_output=True, text=True).stdout
 rng = np.random.default_rng(1)
 bg = (rng.random((1080, 1920, 3)) * 255).astype(np.uint8)  # 雜亂背景
 bg = np.array(Image.fromarray(bg).resize((1920, 1080)).resize((96, 54)).resize((1920, 1080), Image.BILINEAR))

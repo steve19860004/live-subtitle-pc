@@ -106,3 +106,10 @@ class LoopbackCapture:
                     last_check = time.time()
                     if sc.default_speaker().name != name:
                         return
+
+
+import sys as _sys  # noqa: E402
+
+if _sys.platform == "darwin":
+    # macOS 沒有 WASAPI loopback：改用內附的 maccap（Core Audio process tap）
+    from .maccap import MacCapture as LoopbackCapture  # noqa: E402,F811

@@ -1,13 +1,49 @@
 """置頂透明字幕條：一次一句、一定一行，可中文＋原文雙語、描邊字、半透明底、可拖曳、可點擊穿透。"""
+import sys
 from collections import deque
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-FONTS = [("黑體（標準清爽）", "Microsoft JhengHei UI", QFont.DemiBold),
-         ("明體（電影質感）", "PMingLiU", QFont.Bold),
-         ("粗黑體（醒目好讀）", "Microsoft JhengHei UI", QFont.Black)]
+IS_MAC = sys.platform == "darwin"
+if IS_MAC:
+    FONTS = [("黑體（標準清爽）", "PingFang TC", QFont.DemiBold),
+             ("明體（電影質感）", "Songti TC", QFont.Bold),
+             ("粗黑體（醒目好讀）", "Lantinghei TC", QFont.Black)]
+    LATIN_FONT = "Helvetica Neue"
+else:
+    FONTS = [("黑體（標準清爽）", "Microsoft JhengHei UI", QFont.DemiBold),
+             ("明體（電影質感）", "PMingLiU", QFont.Bold),
+             ("粗黑體（醒目好讀）", "Microsoft JhengHei UI", QFont.Black)]
+    LATIN_FONT = "Segoe UI"
+
+
+def _mac_float(widget):
+    """macOS：字幕條出現在所有桌面空間，也能疊在其他 App 的全螢幕畫面上（Qt 沒有這個選項，直接設定 NSWindow）"""
+    import ctypes
+    import ctypes.util
+    try:
+        objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        send = ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+        get = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(send)
+        set_ul = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)(send)
+        set_l = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long)(send)
+        win = get(int(widget.winId()), objc.sel_registerName(b"window"))
+        if not win:
+            return
+        # canJoinAllSpaces(1) | stationary(16) | ignoresCycle(64) | fullScreenAuxiliary(256)
+        set_ul(win, objc.sel_registerName(b"setCollectionBehavior:"), 1 | 16 | 64 | 256)
+        set_l(win, objc.sel_registerName(b"setLevel:"), 25)  # NSStatusWindowLevel：蓋過一般置頂視窗
+        set_ul(win, objc.sel_registerName(b"setHidesOnDeactivate:"), 0)
+        # 一般 App 的視窗進不了別的 App 的全螢幕空間；改成「不搶焦點的面板」（nonactivatingPanel）就可以，
+        # 也保留 Dock 圖示（2026-12-02 用全螢幕「文字編輯」實測）
+        getl = ctypes.CFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p, ctypes.c_void_p)(send)
+        set_ul(win, objc.sel_registerName(b"setStyleMask:"), getl(win, objc.sel_registerName(b"styleMask")) | 0x80)
+    except Exception:
+        pass
 MARKS = "，。！？；：、,!?;: "
 
 
@@ -25,6 +61,8 @@ class SubtitleWindow(QWidget):
         self._painted = []
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
+        if IS_MAC:
+            self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)  # 切到別的 App 時不要自動藏起來
         self._apply_flags()
         self.hide_timer = QTimer(self, singleShot=True, timeout=self._clear)
         self.next_timer = QTimer(self, singleShot=True, timeout=self._next)
@@ -39,6 +77,11 @@ class SubtitleWindow(QWidget):
         self.setWindowFlags(f)
         if vis:
             self.show()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if IS_MAC:
+            _mac_float(self)
 
     def place(self):
         scr = QGuiApplication.primaryScreen().availableGeometry()
@@ -57,7 +100,7 @@ class SubtitleWindow(QWidget):
         self.zh_font.setPixelSize(int(self.cfg["size"]))
         self.zh_font.setWeight(wt)
         self.zh_font.setLetterSpacing(QFont.PercentageSpacing, 104)
-        self.or_font = QFont("Segoe UI")
+        self.or_font = QFont(LATIN_FONT)
         self.or_font.setPixelSize(int(self.cfg["size"] * 0.68))
         self._apply_flags()
         self.place()

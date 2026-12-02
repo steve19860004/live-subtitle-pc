@@ -102,3 +102,16 @@ class ProcessCapture:
                 # 一開始就失敗：多半是 Windows 版本太舊（要 Win11 或 Win10 build 20348 以上）
                 return self._use_all(f"這台電腦不支援只聽單一程式（{err.splitlines()[-1] if err else '未知錯誤'}）")
             time.sleep(1)  # 程式關掉或重開：重新找
+
+
+import sys as _sys  # noqa: E402
+
+if _sys.platform == "darwin":
+    from .maccap import MacCapture as _MacCapture
+    from .maccap import audio_apps  # noqa: F811  回傳 [(bundleID, 名稱)]
+
+    class ProcessCapture(_MacCapture):  # noqa: F811
+        """name 是程式的 bundleID（例如 com.google.Chrome）"""
+
+        def __init__(self, name, on_chunk, on_error=None):
+            super().__init__(on_chunk, on_error, app_id=name)
