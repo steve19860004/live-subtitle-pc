@@ -88,7 +88,7 @@ jobs:
   # Mac 實驗版：給想幫忙移植的人一個「打得開、辨識翻譯都正常」的起點（抓聲音暫時要 BlackHole，見 MACOS.md）
   # 不放進正式 Releases，只放在這次編譯的 Artifacts（GitHub 登入後下載）
   mac:
-    runs-on: macos-14
+    runs-on: macos-latest
     needs: e2e
     continue-on-error: true
     steps:
