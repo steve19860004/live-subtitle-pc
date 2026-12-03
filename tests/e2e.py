@@ -10,6 +10,7 @@ from app import models  # noqa: E402
 from app.translate import Translator, lang_of  # noqa: E402
 
 for g in ("asr", "mt", "whisper"):
+    models.group_dir(g).mkdir(parents=True, exist_ok=True)
     (models.group_dir(g) / "ok").write_text("1")
 
 t = Translator()
