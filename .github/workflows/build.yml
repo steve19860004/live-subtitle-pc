@@ -131,3 +131,18 @@ jobs:
         with:
           name: LiveSubtitleMac-experimental
           path: LiveSubtitleMac-experimental.zip
+      - name: 發佈到固定的「Mac 實驗版」頁面（不是正式版，不會蓋掉 Windows 的最新版）
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: mac-experimental
+          name: 即時繁中字幕 Mac 實驗版（測試用）
+          prerelease: true
+          make_latest: false
+          files: LiveSubtitleMac-experimental.zip
+          body: |
+            ⚠️ 給想幫忙測試／移植的 Mac 用戶，不是正式版。每次更新都會自動換成最新編譯（build ${{ github.run_number }}）。
+            需求：Apple Silicon（M1 以後）Mac、macOS 13 以上。
+            1. 下載 LiveSubtitleMac-experimental.zip 解壓縮，把 LiveSubtitle 拖到「應用程式」。
+            2. 第一次打開會被擋：到「系統設定 → 隱私權與安全性」最下面按「強制打開」。
+            3. 抓聲音暫時要先裝免費的 BlackHole 並設定「多重輸出裝置」，步驟見 https://github.com/steve19860004/live-subtitle-pc/blob/main/MACOS.md
+            已知限制：只聽某個 App、快捷鍵還沒做。歡迎回報或發 Pull Request。

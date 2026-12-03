@@ -15,7 +15,7 @@
 | 全域快捷鍵 | ✅ Ctrl+Alt+Z | ❌ **待做** |
 | 模型存放位置 | `%LOCALAPPDATA%\LiveSubtitlePC` | `~/Library/Application Support/LiveSubtitlePC` |
 
-每次推到 main，GitHub Actions 的 `mac` 工作會在 macOS（Apple Silicon，macos-latest）上：安裝套件 → 下載模型跑辨識翻譯測試 → 用 PyInstaller 打包成 `.app` → 啟動自我測試 → 上傳 `LiveSubtitleMac-experimental.zip` 到該次編譯的 **Artifacts**（登入 GitHub 後在 Actions 頁面下載）。
+每次推到 main，GitHub Actions 的 `mac` 工作會在 macOS（Apple Silicon，macos-latest）上：安裝套件 → 下載模型跑辨識翻譯測試 → 用 PyInstaller 打包成 `.app` → 啟動自我測試 → 發佈到固定的 [Mac 實驗版頁面](https://github.com/steve19860004/live-subtitle-pc/releases/tag/mac-experimental)（不用登入，直接下載：[LiveSubtitleMac-experimental.zip](https://github.com/steve19860004/live-subtitle-pc/releases/download/mac-experimental/LiveSubtitleMac-experimental.zip)）。
 
 ## 在 Mac 上直接跑原始碼
 
