@@ -41,6 +41,8 @@ for wav in sorted(Path(sys.argv[1]).glob("*.wav")):
     lang = lang_of(r.lang, r.text, "auto")
     print(wav.name, r.lang, r.text, "→", t.translate(r.text, lang))
 print("e2e ok")
+if "--no-whisper" in sys.argv:  # Mac 測試先略過 Whisper（省下載時間）
+    sys.exit(0)
 
 # Whisper 多語言：自動判斷語言＋語言識別
 w = models.group_dir("whisper")

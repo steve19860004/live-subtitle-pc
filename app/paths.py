@@ -13,7 +13,12 @@ def asset(name: str) -> str:
     return str(_BASE / "assets" / name)
 
 
-DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "LiveSubtitlePC"
+IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+if IS_MAC:  # Mac：~/Library/Application Support/LiveSubtitlePC
+    DATA_DIR = Path.home() / "Library" / "Application Support" / "LiveSubtitlePC"
+else:       # Windows：%LOCALAPPDATA%\LiveSubtitlePC（CI 的 Linux 測試也用 LOCALAPPDATA 指定）
+    DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "LiveSubtitlePC"
 MODEL_DIR = DATA_DIR / "models"
 TRANSCRIPT_DIR = DATA_DIR / "transcripts"
 EXPORT_DIR = Path.home() / "Documents" / APP_NAME

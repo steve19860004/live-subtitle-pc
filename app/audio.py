@@ -1,5 +1,6 @@
 """擷取「電腦正在播放的聲音」（Windows WASAPI loopback），轉成 16kHz 單聲道 float32。"""
 import threading
+import sys
 import time
 import warnings
 
@@ -69,6 +70,22 @@ class LoopbackCapture:
         name = ""
         while self.running:
             try:
+                if sys.platform == "darwin":
+                    # Mac 系統不提供「播放錄音」：暫時用免費虛擬音效卡 BlackHole 轉接（見 MACOS.md）
+                    # TODO(Mac 移植)：改用 ScreenCaptureKit 直接抓系統聲音，就不用另外裝 BlackHole
+                    mic = next((m for m in sc.all_microphones()
+                                if any(k in m.name for k in ("BlackHole", "Loopback", "Soundflower"))), None)
+                    if mic is None:
+                        raise RuntimeError("Mac 版目前要先安裝免費的 BlackHole 虛擬音效卡，並把輸出設成「多重輸出裝置」（步驟見 MACOS.md）")
+                    name = mic.name
+                    for rate in RATES:
+                        try:
+                            self._record(sc, mic, rate, name, follow_speaker=False)
+                            break
+                        except Exception:
+                            if not self.running:
+                                break
+                    continue
                 spk = sc.default_speaker()
                 name = spk.name
                 mic = self._loopback_of(sc, spk)
@@ -93,7 +110,7 @@ class LoopbackCapture:
                 self.on_error(f"擷取聲音失敗：{e}{hint}")
                 time.sleep(2)
 
-    def _record(self, sc, mic, rate, name):
+    def _record(self, sc, mic, rate, name, follow_speaker=True):
         rs = Resampler(rate)
         with mic.recorder(samplerate=rate, blocksize=rate // 10) as rec:
             last_check = time.time()
@@ -102,7 +119,7 @@ class LoopbackCapture:
                 x = data.mean(axis=1) if data.ndim == 2 else data
                 self.on_chunk(rs(x.astype(np.float32)))
                 # 換了輸出裝置（插耳機、切喇叭）就重新接上
-                if time.time() - last_check > 3:
+                if follow_speaker and time.time() - last_check > 3:
                     last_check = time.time()
                     if sc.default_speaker().name != name:
                         return

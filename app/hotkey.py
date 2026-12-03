@@ -10,7 +10,7 @@ WM_HOTKEY = 0x0312
 
 def start(callback, vk=ord("Z")):
     if sys.platform != "win32":
-        return False
+        return False  # TODO(Mac 移植)：Mac 的全域快捷鍵（例如 Cmd+Option+Z）
 
     def run():
         user32 = ctypes.windll.user32

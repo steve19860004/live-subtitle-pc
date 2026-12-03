@@ -101,7 +101,7 @@ class Controller:
                     from .asr import Recognizer
                     self.asr = Recognizer(self.cfg, self._on_live, self._on_final, self.b.notice.emit)
                     self.asr.start()
-                    if self.cfg.get("only_proc"):
+                    if self.cfg.get("only_proc") and sys.platform == "win32":
                         from .proccap import ProcessCapture
                         self.cap = ProcessCapture(self.cfg["only_proc"], self.asr.feed, self.b.notice.emit)
                     else:
@@ -320,10 +320,10 @@ class Panel(QWidget):
         self.app_pick.lineEdit().returnPressed.connect(lambda: self._app_from_text(self.app_pick.currentText()))
         self.fill_apps()
         gl.addWidget(self.app_box)
-        self.app_box.setVisible(cfg["source"] == "audio")
+        self.app_box.setVisible(cfg["source"] == "audio" and sys.platform == "win32")  # TODO(Mac 移植)：只聽某 App
         src.currentIndexChanged.connect(lambda i: (self.set_restart("source", srcs[i][0]),
                                                    self.scr_box.setVisible(srcs[i][0] == "screen"),
-                                                   self.app_box.setVisible(srcs[i][0] == "audio"),
+                                                   self.app_box.setVisible(srcs[i][0] == "audio" and sys.platform == "win32"),
                                                    self.lang_note(), self.refresh_model()))
         lang = QComboBox()
         keys = list(LANGS)
@@ -624,7 +624,8 @@ def _selftest():
     import truststore  # noqa
     import certifi
     assert os.path.exists(certifi.where())
-    assert _os.path.exists(asset("proccap.exe")), "缺少 proccap.exe"
+    if sys.platform == "win32":
+        assert _os.path.exists(asset("proccap.exe")), "缺少 proccap.exe"
     # sherpa-onnx 與 onnxruntime 同時載入要能共存（讀畫面＋聽聲音切換時會在同一個程式裡）
     vc = sherpa_onnx.VadModelConfig()
     vc.silero_vad.model = asset("silero_vad.onnx")

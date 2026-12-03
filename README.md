@@ -19,6 +19,10 @@
 
 > Windows 可能跳出「Windows 已保護您的電腦」：按「其他資訊 → 仍要執行」（本程式未購買程式碼簽章）。
 
+## Mac 版
+
+目前是實驗版，歡迎有 Mac 的朋友幫忙移植，說明見 [MACOS.md](MACOS.md)。
+
 ## 授權
 
 程式碼 GPLv3。簡繁字典來自 OpenCC（Apache 2.0）。SenseVoice 模型依其授權；Breeze-ASR-26 依其授權（本專案只轉成 CTranslate2 格式）；NLLB-200 模型為 CC-BY-NC 4.0（**限非商業使用**），模型於第一次使用時另行下載，不包含在本程式內。© 2026 steve19860004
