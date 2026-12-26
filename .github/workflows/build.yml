@@ -1,7 +1,7 @@
 name: build
 on:
   push:
-    branches: [main]
+    branches: [main, dev-1.9]      # dev-1.9：只測試和編譯，不發佈
   workflow_dispatch:
 permissions:
   contents: write
@@ -33,9 +33,40 @@ jobs:
         env: { LOCALAPPDATA: /home/runner }
         run: python tests/e2e.py /tmp/wavs
 
+  # 介面和流程測試：沒裝 Ollama 也要照常、AI 太慢會自動停、舊設定沿用、刪除模型
+  ui:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Install
+        run: pip install PySide6-Essentials "numpy<2.3" soundcard==0.4.6 psutil
+      - name: UI test
+        env: { QT_QPA_PLATFORM: offscreen, PYTHONUTF8: "1" }
+        run: python tests/ui_test.py
+
+  # 真的 Ollama：只在測試分支跑（要下載 3.4GB）
+  ollama:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Install
+        run: |
+          pip install PySide6-Essentials "numpy<2.3" && sudo apt-get install -y -q libegl1 libgl1 >/dev/null
+          curl -fsSL https://ollama.com/install.sh | sh
+          sleep 5; curl -fsS http://127.0.0.1:11434/api/version
+      - name: Ollama test
+        env: { LOCALAPPDATA: /home/runner }
+        run: python -u tests/ollama_test.py
+
   build:
     runs-on: windows-latest
-    needs: e2e
+    needs: [e2e, ui]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -75,7 +106,15 @@ jobs:
         id: v
         shell: bash
         run: echo "ver=$(python -c 'import re;print(re.search(r"VERSION = \"(.+?)\"", open("app/paths.py",encoding="utf-8").read()).group(1))')" >> $GITHUB_OUTPUT
+      - name: 測試分支：只放 Artifacts，不發佈
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveSubtitlePC-test
+          path: LiveSubtitlePC.zip
+          compression-level: 0
       - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
         with:
           tag_name: v${{ steps.v.outputs.ver }}-build${{ github.run_number }}
           name: 即時繁中字幕 電腦版 v${{ steps.v.outputs.ver }}（build ${{ github.run_number }}）
@@ -132,6 +171,7 @@ jobs:
           name: LiveSubtitleMac-experimental
           path: LiveSubtitleMac-experimental.zip
       - name: 發佈到固定的「Mac 實驗版」頁面（不是正式版，不會蓋掉 Windows 的最新版）
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: mac-experimental

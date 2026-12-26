@@ -160,7 +160,8 @@ class Recognizer:
                 continue
 
             iv = 0.0 if (whisper or taigi) else {"fast": 0.6, "stable": 0.0}.get(self.cfg["live_mode"], 1.5)
-            if vad.is_speech_detected():
+            self.speaking = vad.is_speech_detected()
+            if self.speaking:
                 if len(live) == 0:
                     live = pre
                 live = np.concatenate([live, chunk])[-16000 * 8:]

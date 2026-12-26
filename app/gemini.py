@@ -42,7 +42,7 @@ class GeminiTranslator:
             out = res["candidates"][0]["content"]["parts"][0]["text"].strip().strip("「」\"")
             if not out:
                 return None
-            zh = s2t.convert(out)
+            zh = s2t.ensure_tw(out)
             self.history = (self.history + [(text, zh)])[-4:]
             return zh
         except urllib.error.HTTPError as e:

@@ -27,6 +27,19 @@ for text, lang in [("How are you doing today? I can't believe we finally made it
     print(lang, "→", zh)
     assert zh and any("一" <= c <= "鿿" for c in zh), zh
 
+# 網友回報：字幕出現「⁇」。列出開關前後的差別，並確認現在不會再出現
+from app import translate as T  # noqa: E402
+for text, lang in [("It costs £1 at the store.", "en"), ("20 livres sterling, s'il vous plaît.", "fr"), ("I was so surprised when I saw it.", "en"),
+                   ("He makes a lot of money from streaming.", "en"), ("びっくりした！お金を稼ぎたい。", "ja"), ("That was a clutch play, he is cracked!", "en"),
+                   ("Bro, chat is going crazy right now, look at that.", "en"), ("와 진짜 깜짝 놀랐어요, 돈 많이 벌었네요.", "ko"),
+                   ("My sister bakes croissants and doughnuts every Sunday.", "en"), ("The dragon breathed fire on the knights.", "en")]:
+    T.NO_UNK = False
+    before = t.translate(text, lang)
+    T.NO_UNK = True
+    after = t.translate(text, lang)
+    print(f"unk {lang} {text}\n    舊：{before}\n    新：{after}")
+    assert after and "⁇" not in after and "??" not in after, after
+
 import sherpa_onnx  # noqa: E402
 d = models.group_dir("asr")
 rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"),

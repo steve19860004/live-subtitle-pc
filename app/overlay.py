@@ -18,6 +18,7 @@ class SubtitleWindow(QWidget):
         self.zh = ""
         self.orig = ""
         self.queue = deque()
+        self.holding, self.waiting = False, None      # 潤好的句子顯示中；期間最新的即時字幕
         self.showing = False
         self._sticky_w = 0.0
         self.sticky = False
@@ -63,8 +64,18 @@ class SubtitleWindow(QWidget):
         self.place()
         self.update()
 
+    def _visible(self):
+        """字幕視窗真的在螢幕裡的左右範圍（視窗座標）。字幕條被拖偏時，字也不會跑出螢幕"""
+        g = QGuiApplication.primaryScreen().geometry()
+        for sc in QGuiApplication.screens():
+            if sc.geometry().contains(self.geometry().center()):
+                g = sc.geometry()
+        a, b = max(0, g.x() - self.x()), min(self.width(), g.x() + g.width() - self.x())
+        return (a, b) if b - a >= 300 else (0, self.width())
+
     def max_text_w(self):
-        return self.width() - 40
+        a, b = self._visible()
+        return b - a - 48
 
     # ---------- 斷句（一定一行） ----------
     def _fits(self, s, font):
@@ -121,13 +132,47 @@ class SubtitleWindow(QWidget):
         self.zh = self.orig = ""
         self.update()
 
+    def off(self):
+        """暫停／停止：收起來，並清掉排隊中的字幕，免得又跳出來"""
+        self.queue.clear(); self.next_timer.stop()
+        self.showing = self.holding = False
+        self.waiting = None
+        self._clear()
+        self.hide()
+
+    def polished(self, orig, zh):
+        """AI 潤好的整句：停留到讀得完，這段時間先不讓「講到一半」的字幕蓋掉"""
+        parts = self.split(zh)
+        if not parts:
+            return
+        oparts = self._split_orig(orig, len(parts))
+        new = [(p, oparts[i] if i < len(oparts) else "", max(1100, min(2600, 500 + len(p) * 85))) for i, p in enumerate(parts)]
+        if self.holding and self.showing and len(self.queue) <= 1:     # 上一句還在讀：接在後面
+            self.queue.extend(new)
+            self.waiting = None
+            return
+        self.queue.clear(); self.next_timer.stop()
+        self.waiting, self.holding = None, True
+        self.queue.extend(new)
+        self._next()
+
+    def _release(self):
+        """潤好的句子讀完了，補上這段時間最新的即時字幕"""
+        self.holding, w, self.waiting = False, self.waiting, None
+        if w:
+            (self.live if w[0] == "live" else self.sentence)(*w[1:])
+
     def notice(self, msg):
+        self.holding, self.waiting = False, None
         self.queue.clear(); self.next_timer.stop(); self.showing = False
         self.sticky = False
         self._set(self.tail(msg, self.zh_font)[:80], "")
         self.hide_timer.start(5000)
 
     def live(self, orig, zh):
+        if self.holding:
+            self.waiting = ("live", orig, zh)
+            return
         self.queue.clear(); self.next_timer.stop(); self.showing = False
         if orig.strip() == zh.strip():
             orig = ""
@@ -137,6 +182,9 @@ class SubtitleWindow(QWidget):
 
     def sentence(self, orig, zh, was_live=False):
         if not zh and not orig:
+            return
+        if self.holding:
+            self.waiting = ("sentence", orig, zh, was_live)
             return
         if orig.strip() == zh.strip():
             orig = ""
@@ -153,6 +201,8 @@ class SubtitleWindow(QWidget):
     def _next(self):
         self.showing = False
         if not self.queue:
+            if self.holding:
+                self._release()
             return
         p, o, ms = self.queue.popleft()
         self.showing = True
@@ -172,7 +222,8 @@ class SubtitleWindow(QWidget):
         if self.sticky and font is self.zh_font:
             self._sticky_w = max(self._sticky_w, box_w)
             box_w = self._sticky_w
-        x0 = (self.width() - box_w) / 2
+        a, b = self._visible()
+        x0 = max(a + 6, min((self.width() - box_w) / 2, b - box_w - 6))
         h = fm.height() + 8
         rect = QRectF(x0, cy, box_w, h)
         self._painted.append(rect)

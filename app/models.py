@@ -1,5 +1,6 @@
 """模型下載（續傳＋鏡像站）：SenseVoice 辨識（約 230MB）、NLLB 翻譯（約 630MB）、選用 Whisper 多語言辨識（約 375MB）、
 選用台語辨識 Breeze-ASR-26（約 1.6GB，放在本專案 GitHub Releases）。"""
+import shutil
 import threading
 import urllib.error
 import urllib.request
@@ -59,6 +60,20 @@ def ready(g: str) -> bool:
 
 def all_ready(lang: str = "auto", source: str = "audio") -> bool:
     return all(ready(g) for g in needed(lang, source))
+
+
+def used_mb() -> int:
+    """已下載的模型（含下載到一半的）共占多少空間"""
+    return sum(f.stat().st_size for f in MODEL_DIR.rglob("*") if f.is_file()) // 1_048_576
+
+
+def delete_all() -> bool:
+    """刪除全部模型；先刪「下載完成」的記號，就算有檔案刪不掉，也不會誤以為模型還在"""
+    for g in GROUPS:
+        (group_dir(g) / "ok").unlink(missing_ok=True)
+    for x in list(MODEL_DIR.iterdir()):
+        shutil.rmtree(x, ignore_errors=True) if x.is_dir() else x.unlink(missing_ok=True)
+    return used_mb() == 0
 
 
 class Downloader:

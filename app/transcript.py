@@ -25,22 +25,35 @@ class Transcript:
             files = sorted(TRANSCRIPT_DIR.glob("*.tsv"), reverse=True)
             for old in files[50:]:
                 old.unlink(missing_ok=True)
+                for x in (".points", ".heard", ".summary", ".checks"):
+                    old.with_suffix(x).unlink(missing_ok=True)
 
     def end(self):
         with self.lock:
             self.file = None
 
     def add(self, orig, zh, dur=0.0):
+        self.write(self.stamp(orig, zh, dur), orig, zh)
+
+    def stamp(self, orig, zh, dur=0.0):
+        """先記下這句的時間，等翻譯定稿再寫入。沒在記錄回傳 None"""
         with self.lock:
             if not self.file or not (orig or zh):
-                return
+                return None
             now = int((time.time() - self.start) * 1000)
             d = int(dur * 1000) if dur > 0 else min(6000, 800 + max(len(zh), len(orig) // 3) * 180)
             st = max(self.last_end, now - d - 300)
             en = max(st + 800, now + 1200)
             self.last_end = en
+            return self.file, st, en
+
+    def write(self, at, orig, zh):
+        if not at:
+            return
+        file, st, en = at
+        with self.lock:
             clean = lambda s: s.replace("\t", " ").replace("\n", " ").strip()
-            with open(self.file, "a", encoding="utf-8") as f:
+            with open(file, "a", encoding="utf-8") as f:
                 f.write(f"{st}\t{en}\t{clean(orig)}\t{clean(zh)}\n")
 
 
@@ -65,6 +78,23 @@ def label(f: Path):
     return f"{t}（{len(lines(f))} 句）"
 
 
+def search(word, limit=200):
+    """在所有紀錄的字幕和重點裡找字，回傳 [(紀錄檔, 顯示文字)]，新的在前"""
+    norm = lambda s: s.lower().replace("臺", "台")
+    word, out = norm(word.strip()), []
+    for f in sessions() if word else []:
+        day = label(f).split("（")[0]
+        for st, _, o, z in lines(f):
+            if word in norm(z + " " + o):
+                out.append((f, f"{day} [{_hms(st, False)}] {z or o}"))
+        pts = f.with_suffix(".points")
+        if pts.exists():
+            out += [(f, f"{day} ★{ln}") for ln in pts.read_text(encoding="utf-8").splitlines() if word in norm(ln)]
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
 def _hms(ms, srt):
     h, m, s, x = ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, ms % 1000
     return f"{h:02d}:{m:02d}:{s:02d},{x:03d}" if srt else f"{h:02d}:{m:02d}:{s:02d}"
@@ -76,6 +106,15 @@ def to_txt(f):
         out.append(f"[{_hms(st, False)}] {z or o}")
         if o and z:
             out.append(f"           {o}")
+    sm = f.with_suffix(".summary")
+    if sm.exists():
+        out[2:2] = ["", "── AI 整場總結 ──", sm.read_text(encoding="utf-8").strip(), "", "── 字幕 ──"]
+    pts = f.with_suffix(".points")
+    if pts.exists():
+        out += ["", "── AI 重點（真誠度是看講法可不可信，不是測謊，僅供參考）──", pts.read_text(encoding="utf-8").strip()]
+    ck = f.with_suffix(".checks")
+    if ck.exists():
+        out += ["", "── 查證（AI 對照公開資料的初步判斷，可能有誤，請點來源確認）──", ck.read_text(encoding="utf-8").strip()]
     return "\n".join(out) + "\n"
 
 

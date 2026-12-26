@@ -1,11 +1,13 @@
 """即時繁中字幕 電腦版：電腦播放的任何聲音 → SenseVoice 辨識 → NLLB 翻成台灣繁中 → 置頂字幕。"""
+import gc
 import os
 import queue
 import sys
 import threading
+import time
 import webbrowser
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGroupBox,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
@@ -14,10 +16,11 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
 
 from . import hotkey, models, s2t, transcript
 from .audio import LoopbackCapture
+from .insight import Insight, InsightBox, Summary, SummaryDialog
 from .config import LANG_LABEL, LANGS, Config, need_whisper
 from .overlay import FONTS, SubtitleWindow
-from .paths import APP_NAME, EXPORT_DIR, VERSION, asset
-from .translate import Translator, lang_of
+from .paths import APP_NAME, EXPORT_DIR, MODEL_DIR, VERSION, asset
+from .translate import Joiner, LangGuard, is_filler, too_short, Translator, lang_of
 
 SUPPORT_URL = "https://steve19860004.github.io/timeline-macrodroid-guide/support.html?app=subtitlepc"
 ISSUE_URL = "https://github.com/steve19860004/live-subtitle-pc/issues/new/choose"
@@ -27,6 +30,7 @@ class Bridge(QObject):
     """背景執行緒 → UI 執行緒"""
     live = Signal(str, str)
     final = Signal(str, str, bool)
+    better = Signal(str, str)
     notice = Signal(str)
     toggle = Signal()
     state = Signal()
@@ -40,6 +44,7 @@ class Controller:
         self.sub = SubtitleWindow(self.cfg)
         self.b.live.connect(self.sub.live)
         self.b.final.connect(self.sub.sentence)
+        self.b.better.connect(self.sub.polished)
         self.b.notice.connect(self.sub.notice)
         self.b.toggle.connect(self.toggle)
         self.running = False      # 字幕顯示中
@@ -51,14 +56,27 @@ class Controller:
         self.tq = queue.Queue()
         from .gemini import GeminiTranslator
         self.gem = GeminiTranslator(self.cfg, lambda m: self.b.notice.emit(m))
+        from .polish import Polisher
+        self.polish = Polisher(self.cfg, self.b.notice.emit)
         self.latest_live = None
-        self.live_seq = 0
+        self.live_seq = self.final_seq = 0
+        self.join = Joiner()
+        self.guard = LangGuard()
         self.log = transcript.Transcript()
+        self.ins = Insight(self.cfg)
+        self.box = InsightBox(self.cfg)
+        self.ins.point.connect(self.box.add)
+        self.ins.status.connect(self.box.set_status)
+        self.ins.checker.working.connect(self.box.checking)
+        self.ins.checker.result.connect(self.box.checked)
         self.downloader = models.Downloader(self.cfg)
         self.screen = None
         self._own = None  # 自己字幕的範圍（比例），給讀畫面排除
         self.own_timer = QTimer(interval=300, timeout=self._update_own)
         self.own_timer.start()
+        self.wait_sound = 0.0     # 從什麼時候開始等聲音；0＝已經聽到
+        self.sound_timer = QTimer(interval=3000, timeout=self._check_sound)
+        self.sound_timer.start()
         threading.Thread(target=self._translate_worker, daemon=True).start()
         if self.cfg["hotkey"]:
             hotkey.start(lambda: self.b.toggle.emit())
@@ -84,6 +102,9 @@ class Controller:
         self.alive = self.running = True
         self.paused = False
         self.log.begin(self.cfg["record"])
+        self.polish.reset()
+        self.guard = LangGuard()
+        self.start_insight()
 
         def boot():
             try:
@@ -103,9 +124,10 @@ class Controller:
                     self.asr.start()
                     if self.cfg.get("only_proc") and sys.platform == "win32":
                         from .proccap import ProcessCapture
-                        self.cap = ProcessCapture(self.cfg["only_proc"], self.asr.feed, self.b.notice.emit)
+                        self.cap = ProcessCapture(self.cfg["only_proc"], self._feed, self.b.notice.emit)
                     else:
-                        self.cap = LoopbackCapture(self.asr.feed, self.b.notice.emit)
+                        self.cap = LoopbackCapture(self._feed, self.b.notice.emit)
+                    self.wait_sound = time.time()
                     self.cap.start()
             except Exception as e:
                 self.b.notice.emit(f"啟動失敗：{e}")
@@ -114,17 +136,49 @@ class Controller:
         threading.Thread(target=boot, daemon=True).start()
         self.b.state.emit()
 
+    def start_insight(self):
+        if not self.cfg["insight"]:
+            return
+        screen = self.cfg["source"] == "screen"
+        self.box.begin()
+        self.box.hide_from_capture(screen)
+        self.ins.start(use_ear=not screen and self.cfg["lang"] in ("auto", "multi", "zh"), session=self.log.file)
+
+    def stop_insight(self):
+        self.ins.stop()
+        self.box.hide()
+
+    def _check_sound(self):
+        """開始後一直沒聲音就提醒（最常見：瀏覽器分頁被靜音），才不會以為程式壞了"""
+        if self.running and self.wait_sound and time.time() - self.wait_sound > 20 and self.cfg["source"] != "screen":
+            self.wait_sound = 0.0
+            self.b.notice.emit("沒聽到聲音：請檢查影片有沒有播放、分頁是不是被靜音")
+            self.box.set_status("沒聽到聲音，影片或分頁可能被靜音")
+
+    def _feed(self, x):
+        if self.wait_sound and len(x) and float(abs(x).max()) > 0.002:
+            self.wait_sound = 0.0
+        asr = self.asr
+        if asr:
+            asr.feed(x)
+        self.ins.feed(x)
+
     def pause(self):
         self.running, self.paused = False, True
+        self.ins.pause(True)
+        self.box.hide()
         if self.asr:
             self.asr.paused = True
         if self.screen:
             self.screen.paused = True
-        self.sub.hide()
+        self.sub.off()
         self.b.state.emit()
 
     def resume(self):
         self.running, self.paused = True, False
+        self.ins.pause(False)
+        if self.ins.running:
+            self.box.show()
         if self.asr:
             self.asr.paused = False
         if self.screen:
@@ -134,13 +188,15 @@ class Controller:
         self.b.state.emit()
 
     def stop(self):
+        self.stop_insight()
         for x in (self.cap, self.asr, self.screen):
             if x:
                 x.stop()
         self.cap = self.asr = self.screen = None
         self.running = self.alive = self.paused = False
         self.log.end()
-        self.sub.hide()
+        self.tq.put(("flush",))
+        self.sub.off()
         self.b.state.emit()
 
     def _update_own(self):
@@ -164,16 +220,41 @@ class Controller:
         self.latest_live = None
         self.tq.put(("final", text, tag, dur))
 
+    def _polished(self, at, orig, lang):
+        seq, t = self.final_seq, time.time()
+
+        def done(zh, better):
+            self.log.write(at, orig, zh)
+            self.ins.subtitle(zh, lang)
+            if better and self.running and seq >= self.final_seq - 1 and time.time() - t < 4:   # 太舊的只進紀錄
+                self.b.better.emit(orig, zh)
+        return done
+
+    def _flush(self):
+        """把湊好的一句交給 AI 潤稿"""
+        text, zh, at, lang = self.join.take()
+        if zh:
+            self.polish.put(text, zh, self._polished(at, text, lang))
+
     def _translate_worker(self):
         while True:
-            job = self.tq.get()
             try:
+                job = self.tq.get(timeout=0.4)
+            except queue.Empty:
+                job = ("idle",)
+            try:
+                if self.join.parts and (job[0] == "flush" or self.join.ready(time.time(), getattr(self.asr, "speaking", False))):
+                    self._flush()
+                if job[0] in ("idle", "flush"):
+                    continue
                 if job[0] == "live":
                     lv = self.latest_live
                     if not lv or lv[0] != self.live_seq or not self.tq.empty():
                         continue  # 已經有更新的句子，丟掉舊的即時字幕
                     _, text, tag = lv
                     lang = lang_of(tag, text, self.cfg["lang"])
+                    if lang != "zh" and (too_short(text, lang) or is_filler(text, lang)):
+                        continue
                     zh = s2t.convert(text) if lang == "zh" else self.trans.translate(text, lang) if self.trans else ""
                     if lv[0] == self.live_seq:
                         self.b.live.emit("" if lang == "zh" else text, zh)
@@ -181,12 +262,31 @@ class Controller:
                     _, text, tag, dur = job
                     lang = lang_of(tag, text, self.cfg["lang"])
                     # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
+                    if is_filler(text, lang):
+                        if self.join.parts:          # 「We want to. / And.」這種接在句子中間的碎字，留給 AI 看
+                            self.join.add(text, "", None, lang, time.time())
+                        continue
+                    if self.guard.misheard(text, lang):
+                        continue
+                    if self.join.parts and self.join.lang != lang:
+                        self._flush()
                     zh = self.gem.translate(text, lang) if lang != "zh" else None
+                    local = zh is None and lang != "zh" and self.polish.enabled()
                     if zh is None:
                         zh = s2t.convert(text) if lang == "zh" else self.trans.translate(text, lang) if self.trans else ""
                     orig = "" if lang == "zh" else text
                     self.b.final.emit(orig, zh, True)
-                    self.log.add(orig, zh, dur)
+                    self.final_seq += 1
+                    at = self.log.stamp(orig, zh, dur)
+                    if local:                      # 先顯示上面的翻譯，AI 潤好再換上去、再存檔
+                        self.join.add(text, zh, at, lang, time.time())
+                        if self.join.ready(time.time()):
+                            self._flush()
+                    else:
+                        if self.join.parts:        # AI 剛好停用：先把湊到一半的那句存好，順序才對
+                            self._flush()
+                        self.log.write(at, orig, zh)
+                        self.ins.subtitle(zh, lang)
             except Exception as e:
                 self.b.notice.emit(f"翻譯錯誤：{e}")
 
@@ -207,6 +307,25 @@ def make_icon(on=False):
     p.drawText(pm.rect(), Qt.AlignCenter, "字")
     p.end()
     return QIcon(pm)
+
+
+def open_dir(p):
+    p.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        os.startfile(str(p))
+    else:
+        webbrowser.open(p.as_uri())
+
+
+class NoWheel(QObject):
+    """捲頁面時滑鼠經過下拉選單、拉桿，不要偷偷改到設定；滾輪交給外面的頁面捲動"""
+
+    def eventFilter(self, w, e):
+        if e.type() == QEvent.Wheel and isinstance(w, (QComboBox, QSlider)):
+            QApplication.sendEvent(self.bar, e)      # 改成捲頁面
+            e.accept()
+            return True
+        return False
 
 
 class Panel(QWidget):
@@ -235,7 +354,11 @@ class Panel(QWidget):
         body = QWidget()
         v = QVBoxLayout(body)
         scroll.setWidget(body)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         outer.addWidget(scroll)
+        self.no_wheel = NoWheel(self)
+        self.no_wheel.bar = scroll.verticalScrollBar()
+        QTimer.singleShot(0, lambda: [w.installEventFilter(self.no_wheel) for t in (QComboBox, QSlider) for w in self.findChildren(t)])
 
         def hint(t):
             l = QLabel(t, wordWrap=True, objectName="hint")
@@ -265,6 +388,17 @@ class Panel(QWidget):
         gl.addWidget(self.dl_btn)
         gl.addWidget(hint("辨識：SenseVoice（中／英／日／韓／粵，自動判斷語言）；其他語言用 Whisper 多語言模型（選到才需要下載，約 375MB）；台語用 Breeze-ASR-26（選到才下載，約 1.6GB）。"
                           "翻譯：Meta NLLB-200。全部在電腦上執行，不上傳、不限次數。下載中斷再按一次會接續。"))
+        self.disk = QWidget()
+        dl = QVBoxLayout(self.disk)
+        dl.setContentsMargins(0, 0, 0, 0)
+        self.disk_hint = hint("")
+        self.disk_hint.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        dl.addWidget(self.disk_hint)
+        row = QHBoxLayout()
+        row.addWidget(QPushButton("打開模型資料夾", clicked=lambda: open_dir(MODEL_DIR)))
+        row.addWidget(QPushButton("刪除模型（釋放空間）", clicked=self.delete_models))
+        dl.addLayout(row)
+        gl.addWidget(self.disk)
         v.addWidget(g)
 
         # ③ 語言
@@ -354,7 +488,7 @@ class Panel(QWidget):
         gl.addWidget(gem)
         gl.addWidget(gem_box)
         gl.addWidget(hint("想更準的小技巧：① 知道影片是什麼語言就直接選，不要用自動偵測；"
-                          "② 影片有 CC 字幕時改用「讀畫面字幕」；③ 打開 Gemini 輔助翻譯。"))
+                          "② 影片有 CC 字幕時改用「讀畫面字幕」；③ 打開 Gemini 輔助翻譯，或 ⑤ 的 AI 潤稿翻譯。"))
         self.lang_note()
         v.addWidget(g)
 
@@ -391,12 +525,21 @@ class Panel(QWidget):
         gl.addLayout(row)
         v.addWidget(g)
 
-        # ⑤ 字幕紀錄
-        g = QGroupBox("⑤ 字幕紀錄")
+        # ⑤ AI 加強（選用）
+        from .aibox import AiBox
+        self.ai = AiBox(c, self.set_restart)
+        v.addWidget(self.ai)
+
+        # ⑥ 字幕紀錄
+        g = QGroupBox("⑥ 字幕紀錄")
         gl = QVBoxLayout(g)
         rec = QCheckBox("自動記錄字幕（原文＋繁中，可匯出 TXT／SRT）", checked=cfg["record"])
         rec.toggled.connect(lambda x: cfg.set("record", x))
         gl.addWidget(rec)
+        self.find = QLineEdit(placeholderText="搜尋所有紀錄的字幕和重點（打字就會找）", clearButtonEnabled=True)
+        self.find_timer = QTimer(self, interval=350, singleShot=True, timeout=self.reload_list)
+        self.find.textChanged.connect(lambda _: self.find_timer.start())     # 邊打邊找；中文輸入法會吃掉 Enter
+        gl.addWidget(self.find)
         self.tlist = QListWidget()
         self.tlist.setMaximumHeight(130)
         gl.addWidget(self.tlist)
@@ -404,8 +547,12 @@ class Panel(QWidget):
         for t, k in (("存 TXT", "txt"), ("存 SRT 雙語", "srt2"), ("存 SRT 中文", "srt1")):
             row.addWidget(QPushButton(t, clicked=lambda _=False, k=k: self.export(k)))
         gl.addLayout(row)
-        gl.addWidget(QPushButton("打開匯出資料夾", clicked=lambda: (EXPORT_DIR.mkdir(parents=True, exist_ok=True),
-                                                                 os.startfile(str(EXPORT_DIR)))))
+        self.sum_btn = QPushButton("AI 整場總結（挑出最重要的幾件事）", clicked=self.summarize)
+        gl.addWidget(self.sum_btn)
+        self.summary = Summary(cfg)
+        self.summary.progress.connect(self.sum_btn.setText)
+        self.summary.done.connect(self.summary_done)
+        gl.addWidget(QPushButton("打開匯出資料夾", clicked=lambda: open_dir(EXPORT_DIR)))
         gl.addWidget(hint("存到「文件 → 即時繁中字幕」。時間從開始字幕起算，SRT 搭配原影片時可能需在播放器調整延遲。"))
         v.addWidget(g)
 
@@ -418,6 +565,7 @@ class Panel(QWidget):
         gl.addLayout(row)
         v.addWidget(g)
 
+        v.addWidget(QPushButton("結束程式（完全關閉）", clicked=self.quit))
         g = QGroupBox("說明")
         gl = QVBoxLayout(g)
         gl.addWidget(hint("• 抓的是「電腦正在播放的聲音」：瀏覽器、PotPlayer、VLC、LINE 通話、遊戲都可以。\n"
@@ -446,6 +594,7 @@ class Panel(QWidget):
         self.timer.start()
         self.refresh()
         self.refresh_model()
+        self.show_disk()
         self.reload_list()
 
     def slider(self, label, key, lo, hi, unit):
@@ -532,7 +681,28 @@ class Panel(QWidget):
             QTimer.singleShot(6000, lambda: (not self.c.running) and s.hide())
 
     def download(self):
-        self.c.downloader.start(lambda ok: None)
+        self.c.downloader.start(lambda ok: self.c.b.state.emit())
+
+    def delete_models(self):
+        if self.c.downloader.running:
+            QMessageBox.information(self, APP_NAME, "模型正在下載，請等下載完成再刪除。")
+            return
+        if QMessageBox.question(self, APP_NAME, f"要刪除已下載的模型嗎？（約 {models.used_mb()} MB）\n\n"
+                                "字幕會先停止。之後要再用，需要重新下載。\n字幕紀錄和設定不會被刪除。") != QMessageBox.Yes:
+            return
+        self.c.stop()
+        self.c.trans = None
+        gc.collect()
+        ok = models.delete_all()
+        self.show_disk()
+        self.refresh_model()
+        QMessageBox.information(self, APP_NAME, "模型已刪除。" if ok else
+                                "有些檔案還在使用中，刪不掉。\n請按最下面的「結束程式」，重新打開後再刪一次。")
+
+    def show_disk(self):
+        mb = models.used_mb()
+        self.disk.setVisible(mb > 0)
+        self.disk_hint.setText(f"已下載的模型占用約 {mb} MB，放在：\n{MODEL_DIR}\n不想用這個程式時，先按「刪除模型」，再刪掉程式資料夾就乾淨了。")
 
     def refresh_model(self):
         d = self.c.downloader
@@ -563,10 +733,19 @@ class Panel(QWidget):
         self.stop_btn.setVisible(c.alive)
         self.act_toggle.setText(self.btn.text())
         self.tray.setIcon(make_icon(c.running))
+        self.show_disk()
         self.reload_list()
 
     def reload_list(self):
         self.tlist.clear()
+        if self.find.text().strip():
+            for f, t in transcript.search(self.find.text()):
+                it = QListWidgetItem(t)
+                it.setData(Qt.UserRole, str(f))
+                self.tlist.addItem(it)
+            if not self.tlist.count():
+                self.tlist.addItem("找不到")
+            return
         for f in transcript.sessions()[:20]:
             it = QListWidgetItem(transcript.label(f))
             it.setData(Qt.UserRole, str(f))
@@ -576,12 +755,34 @@ class Panel(QWidget):
 
     def export(self, kind):
         it = self.tlist.currentItem()
-        if not it:
+        if not it or not it.data(Qt.UserRole):
             QMessageBox.information(self, APP_NAME, "還沒有字幕紀錄")
             return
         from pathlib import Path
         dest = transcript.export(Path(it.data(Qt.UserRole)), kind)
         QMessageBox.information(self, APP_NAME, f"已存到：\n{dest}")
+
+    def summarize(self):
+        from pathlib import Path
+        if self.summary.busy:
+            self.summary.cancel = True
+            self.sum_btn.setText("取消中…（看完這一段就停）")
+            return
+        it = self.tlist.currentItem()
+        if not it or not it.data(Qt.UserRole):
+            QMessageBox.information(self, APP_NAME, "請先在上面選一份字幕紀錄")
+            return
+        self.sum_file = Path(it.data(Qt.UserRole))
+        if self.summary.start(self.sum_file):
+            self.sum_btn.setText("AI 準備中…（再按一次取消）")
+
+    def summary_done(self, text):
+        self.sum_btn.setText("AI 整場總結（挑出最重要的幾件事）")
+        if not text:                   # 取消
+            return
+        self.sum_dlg = SummaryDialog(self, f"整場總結 {transcript.label(self.sum_file)}")
+        self.sum_dlg.text.setPlainText(text)
+        self.sum_dlg.show()
 
     def show_normal(self):
         self.showNormal()
@@ -595,6 +796,8 @@ class Panel(QWidget):
 
     def quit(self):
         self.c.stop()
+        time.sleep(0.3)                # 讓最後半句先送進去
+        self.c.polish.close()
         self.tray.hide()
         QApplication.quit()
 
@@ -639,8 +842,13 @@ def _selftest():
     assert log_mel(_np.zeros(16000, dtype=_np.float32)).shape == (80, 3000)
     assert os.path.exists(asset("silero_vad.onnx"))
     app = QApplication.instance() or QApplication(sys.argv)
-    w = SubtitleWindow(Config())
-    w.sentence("Hello world.", "你好世界")
+    from . import factcheck, polish  # noqa
+    c = Controller(app)              # 整個設定畫面都要能打開
+    p = Panel(c)
+    p.show()
+    c.sub.sentence("Hello world.", "你好世界")
+    app.processEvents()
+    assert p.ai.setup.text()
     print("selftest ok", ctranslate2.__version__, sherpa_onnx.__file__)
 
 
