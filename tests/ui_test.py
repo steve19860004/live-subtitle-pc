@@ -163,7 +163,7 @@ for i in range(5):
     c._on_final(f"This is the number {i} long sentence of the video today.", "en", 2.0)
     n = i + 1
     assert spin(8, lambda: len(saved()) >= n), f"第 {n} 句沒存到"
-assert not c.polish.enabled() and any("太慢" in x for x in notices), notices
+assert spin(3, lambda: any("太慢" in x for x in notices)) and not c.polish.enabled(), notices
 STATE["delay"], polish.TOO_SLOW = 0.0, 12
 c.stop()
 
