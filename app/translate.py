@@ -17,7 +17,6 @@ NLLB = {
     "mn": "khk_Cyrl", "ne": "npi_Deva", "si": "sin_Sinh", "sw": "swh_Latn", "ca": "cat_Latn",
     "bg": "bul_Cyrl", "hr": "hrv_Latn", "sr": "srp_Cyrl", "sk": "slk_Latn",
 }
-NO_UNK = True        # 不准輸出不認得的字，字幕才不會出現「⁇」
 NO_SPACE = {"ja", "zh", "th", "lo", "km", "my"}  # 不用空白分詞的語言
 
 
@@ -67,12 +66,13 @@ def pieces(text: str, lang: str):
 
 
 def fix_unknown(zh: str) -> str:
-    """NLLB 不認得「赚、讶」等字，會吐出 ⁇；能推測的補回來，其餘拿掉"""
+    """NLLB 不認得「赚、讶、镑」等字，會吐出 ⁇；能推測的補回來，其餘拿掉。
+    （試過用 disable_unk 禁止輸出，雖然沒有 ⁇，但「賺錢」會變成「做一些錢」，反而更差）"""
     if "⁇" not in zh:
         return zh
-    zh = re.sub(r"惊\s*⁇", "惊讶", zh)
+    zh = re.sub(r"英\s*⁇", "英镑", re.sub(r"惊\s*⁇", "惊讶", zh))
     zh = re.sub(r"⁇(?=[^，。！？⁇]{0,8}[钱錢])", "赚", zh).replace("⁇", "")
-    return re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", zh)
+    return re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff，。！？,!?])", "", zh)
 
 
 FILLER = re.compile(r"^(and|but|so|now|was|were|is|are|the|a|an|or|then|well|oh|ok|okay|um+|uh+|hmm+|yeah|like|that|to|of|you know|i mean)?[\s.。,，!?…]*$", re.I)
@@ -178,8 +178,7 @@ class Translator:
             batch = [[src] + self._sp.encode(p, out_type=str) + ["</s>"] for p, _ in ps]
             # 實測：NLLB 輸出「簡體」比直接輸出繁體完整很多（繁體常漏翻），所以先翻簡體再轉台灣繁體
             r = self._tr.translate_batch(batch, target_prefix=[["zho_Hans"]] * len(batch), beam_size=4,
-                                         max_decoding_length=160, repetition_penalty=1.1,
-                                         disable_unk=NO_UNK)
+                                         max_decoding_length=160, repetition_penalty=1.1)
             outs = [tidy(self._sp.decode(x.hypotheses[0][1:])) for x in r]
         zh = "".join(o + ("" if o[-1] in "？！" else sep) for o, (_, sep) in zip(outs, ps) if o).rstrip("。，")
         return s2t.convert(zh)
