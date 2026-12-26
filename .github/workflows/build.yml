@@ -9,12 +9,16 @@ permissions:
 jobs:
   e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - name: Install
-        run: pip install sherpa-onnx==2.0.3 ctranslate2 sentencepiece "numpy<2.3" rapidocr onnxruntime==1.28.0 pillow && sudo apt-get install -y -q fonts-noto-cjk >/dev/null
+        run: |
+          pip install sherpa-onnx==2.0.3 ctranslate2 sentencepiece "numpy<2.3" rapidocr onnxruntime==1.28.0 pillow
+          for i in 1 2 3; do sudo timeout 180 apt-get update -q && sudo timeout 300 apt-get install -y -q fonts-noto-cjk && break; sleep 10; done
+          fc-list :lang=ja | head -1 | grep .
       - name: Download models
         run: |
           set -e
@@ -123,6 +127,8 @@ jobs:
           body: |
             Windows 10／11 64 位元。下載 LiveSubtitlePC.zip → 解壓縮 → 執行 LiveSubtitle.exe。
             第一次使用請在程式內按「下載模型」（約 860MB）。中英日韓粵以外的語言另需多語言模型（約 375MB，選到該語言時再下載）。
+            從舊版更新：直接用新的資料夾，設定、模型、字幕紀錄都會沿用。
+            更新紀錄：https://steve19860004.github.io/timeline-macrodroid-guide/subtitle.html
 
   # Mac 實驗版：給想幫忙移植的人一個「打得開、辨識翻譯都正常」的起點（抓聲音暫時要 BlackHole，見 MACOS.md）
   # 不放進正式 Releases，只放在這次編譯的 Artifacts（GitHub 登入後下載）
