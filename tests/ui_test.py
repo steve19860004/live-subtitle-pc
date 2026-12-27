@@ -190,6 +190,7 @@ c.stop()
 # --- 4. 太慢自動停用，字幕不中斷 ---
 polish.TOO_SLOW, STATE["delay"] = 0.05, 0.2
 begin()
+assert spin(5, c.polish.enabled), "模型還沒找好"
 for i in range(5):
     c._on_final(f"This is the number {i} long sentence of the video today.", "en", 2.0)
     n = i + 1
