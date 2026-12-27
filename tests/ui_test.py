@@ -213,5 +213,16 @@ assert transcript.sessions() and (data / "config.json").exists(), "紀錄或設�
 p.ai.b_del.click()
 assert spin(5, lambda: p.ai.b_pull.isVisible()) and not STATE["models"], "AI 模型沒刪掉"
 assert transcript.search("這台冷氣"), "台／臺要能互相找到"
+
+# --- 7. 重複開啟：第二個不啟動，只叫出原本的視窗 ---
+import subprocess  # noqa: E402
+one = main.OneInstance()
+assert not one.other
+one.on_show(p.show_normal)
+p.hide()
+q = subprocess.Popen([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); from app import main; main.main()",
+                      str(Path(__file__).resolve().parent.parent)])
+assert spin(30, lambda: q.poll() is not None) and q.returncode == 0, "第二個應該自己結束"
+assert spin(2, p.isVisible), "原本的視窗應該跳出來"
 print("ui ok")
 os._exit(0)

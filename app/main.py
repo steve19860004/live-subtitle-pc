@@ -802,6 +802,37 @@ class Panel(QWidget):
         QApplication.quit()
 
 
+class OneInstance:
+    """只開一個：關視窗只是縮到右下角，很多人會再點一次 exe。第二次開就叫出原本的視窗，不要變成兩個一起上字幕"""
+    NAME = "LiveSubtitlePC-one-instance"
+
+    def __init__(self):
+        from PySide6.QtNetwork import QLocalServer, QLocalSocket
+        s = QLocalSocket()
+        s.connectToServer(self.NAME)
+        self.other = s.waitForConnected(500)
+        if self.other:
+            if sys.platform == "win32":          # 讓原本那個有權限跳到最前面
+                import ctypes
+                ctypes.windll.user32.AllowSetForegroundWindow(-1)
+            s.write(b"show")
+            s.waitForBytesWritten(500)
+            s.disconnectFromServer()
+            return
+        QLocalServer.removeServer(self.NAME)     # 上次當掉可能留下來的
+        self.server = QLocalServer()
+        self.server.setSocketOptions(QLocalServer.UserAccessOption)
+        self.server.listen(self.NAME)
+
+    def on_show(self, fn):
+        def got():
+            c = self.server.nextPendingConnection()
+            if c:
+                c.disconnected.connect(c.deleteLater)
+            fn()
+        self.server.newConnection.connect(got)
+
+
 def selftest():
     """CI 用：確認所有元件都能載入（結果寫到 selftest.log，用結束碼回報）"""
     log = os.path.join(os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else ".", "selftest.log")
@@ -843,6 +874,7 @@ def _selftest():
     assert os.path.exists(asset("silero_vad.onnx"))
     app = QApplication.instance() or QApplication(sys.argv)
     from . import factcheck, polish  # noqa
+    from PySide6.QtNetwork import QLocalServer  # noqa
     c = Controller(app)              # 整個設定畫面都要能打開
     p = Panel(c)
     p.show()
@@ -858,8 +890,12 @@ def main():
         return
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
+    one = OneInstance()
+    if one.other:
+        return
     c = Controller(app)
     p = Panel(c)
+    one.on_show(p.show_normal)
     p.show()
     sys.exit(app.exec())
 
