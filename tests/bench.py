@@ -59,7 +59,7 @@ end = time.time() + 6
 while time.time() < end:
     app.processEvents(); time.sleep(0.02)
 
-GAP = 3.2                       # 句子之間留空，這樣每句字幕一定對得到是哪一句
+GAP = 4.5                       # 句子之間留空，這樣每句字幕一定對得到是哪一句
 spans, audio, at = [], [], 0.0
 for _, f, _ in picked:
     x = load(f)

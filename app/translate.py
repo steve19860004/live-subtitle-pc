@@ -79,9 +79,15 @@ def fix_unknown(zh: str) -> str:
 FILLER = re.compile(r"^(and|but|so|now|was|were|is|are|the|a|an|or|then|well|oh|ok|okay|um+|uh+|hmm+|yeah|like|that|to|of|you know|i mean)?[\s.。,，!?…]*$", re.I)
 
 
+# 很短的一聲雜音被聽成「I.」「1en」「En」，翻出來會變成「我是這樣的」；只有連接詞的碎句也沒有意義
+JUNK = re.compile(r"^(i|\d+(en|an|un|in|em|m|n)|en|em|un|mm+|ah|eh|er|h+m+)[\s.。,，]*$", re.I)
+GLUE = re.compile(r"^(?:(?:and|but|so|or|then|well|oh|ok|okay|um+|uh+|hmm+|like|the|a|to|of|because|you know|i mean)\b[\s,.，。…]*){2,3}$", re.I)
+
+
 def is_filler(text: str, lang: str) -> bool:
     """「And.」「Was.」這種落單的碎字，硬翻只會翻錯"""
-    return lang == "en" and bool(FILLER.match(text.strip()))
+    t = text.strip()
+    return lang == "en" and bool(FILLER.match(t) or JUNK.match(t) or GLUE.match(t))
 
 
 def too_short(text: str, lang: str) -> bool:
