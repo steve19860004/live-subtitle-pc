@@ -1,7 +1,7 @@
 name: build
 on:
   push:
-    branches: [main, dev-1.9]      # dev-1.9：只測試和編譯，不發佈
+    branches: [main, 'dev-**']      # dev- 開頭的分支只測試和編譯，不發佈
   workflow_dispatch:
 permissions:
   contents: write
@@ -103,6 +103,16 @@ jobs:
           cat dist/LiveSubtitle/selftest.log
           grep -q '^ok' dist/LiveSubtitle/selftest.log
           rm dist/LiveSubtitle/selftest.log
+      - name: 真的打開 exe；再開一次時，第二個要自己結束
+        shell: pwsh
+        run: |
+          $exe = "dist/LiveSubtitle/LiveSubtitle.exe"
+          $a = Start-Process $exe -PassThru; Start-Sleep 15
+          if ($a.HasExited) { throw "程式打不開" }
+          $b = Start-Process $exe -PassThru
+          if (-not $b.WaitForExit(20000)) { throw "重複開啟時，第二個沒有自己結束" }
+          if ($a.HasExited) { throw "原本的程式不見了" }
+          Stop-Process -Id $a.Id -Force; Start-Sleep 2
       - name: Zip
         shell: pwsh
         run: |
