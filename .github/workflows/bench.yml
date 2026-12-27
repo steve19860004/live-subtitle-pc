@@ -54,6 +54,12 @@ jobs:
               if os.path.exists(f): print(f, json.dumps(json.load(open(f))["結果"], ensure_ascii=False))
           if os.path.exists("new.json"):
               a,b=json.load(open("old.json"))["明細"],json.load(open("new.json"))["明細"]
-              for x,y in list(zip(a,b))[:14]:
-                  print("\n原文",x["原文"]); print(" 參考",x["參考"]); print(" 舊  "," ｜ ".join(x["字幕"])); print(" 新  "," ｜ ".join(y["字幕"])); print(" 聽到"," ｜ ".join(x["聽到"]))
+              d=[(x,y) for x,y in zip(a,b) if x["字幕"]!=y["字幕"]]
+              up=sum(y["chrF"]>x["chrF"] for x,y in d); down=sum(y["chrF"]<x["chrF"] for x,y in d)
+              print(f"字幕不同的句子 {len(d)}/{len(a)}：變好 {up}、變差 {down}")
+              for x,y in d:
+                  print("\n原文",x["原文"]); print(" 參考",x["參考"]); print(" 舊",x["chrF"]," ｜ ".join(x["字幕"])); print(" 新",y["chrF"]," ｜ ".join(y["字幕"])); print(" 聽到"," ｜ ".join(x["聽到"]))
           P
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "bench-${{ matrix.lang }}", path: "*.json" }

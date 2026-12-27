@@ -101,11 +101,11 @@ for i, (a, b) in enumerate(spans):
             finals += 1
             total += len(z)
             tiny += len(z) <= 6
-    res.append({"id": picked[i][0], "原文": picked[i][2], "參考": ref[picked[i][0]], "字幕": [e[3] for e in fs], "聽到": [e[2] for e in fs],
+    res.append({"chrF": round(sacrebleu.sentence_chrf(hyp[-1], [ref[picked[i][0]]]).score, 1), "id": picked[i][0], "原文": picked[i][2], "參考": ref[picked[i][0]], "字幕": [e[3] for e in fs], "聽到": [e[2] for e in fs],
                 "過程": [[round(e[0] - a, 1), e[1], e[3]] for e in mine]})
 refs = [ref[p[0]] for p in picked]
-r = {"語言": lang, "句數": len(picked), "chrF": round(sacrebleu.corpus_chrf(hyp, [refs]).score, 1),
-     "BLEU": round(sacrebleu.corpus_bleu(hyp, [refs], tokenize="zh").score, 1),
+r = {"語言": lang, "句數": len(picked), "chrF": round(sacrebleu.corpus_chrf(hyp, [refs]).score, 4),
+     "BLEU": round(sacrebleu.corpus_bleu(hyp, [refs], tokenize="zh").score, 4),
      "每100字被改掉": round(erased / max(1, total) * 100, 1), "每句切成幾段": round(finals / len(picked), 2),
      "太短的碎句": tiny, "講完到定稿_秒": round(float(np.mean(wait)), 2), "第一次出字_秒": round(float(np.mean(first)), 2),
      "沒字幕的句子": sum(not h for h in hyp)}
