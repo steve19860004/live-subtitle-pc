@@ -20,7 +20,7 @@ from .insight import Insight, InsightBox, Summary, SummaryDialog
 from .config import LANG_LABEL, LANGS, Config, need_whisper
 from .overlay import FONTS, SubtitleWindow
 from .paths import APP_NAME, EXPORT_DIR, MODEL_DIR, VERSION, asset
-from .translate import Joiner, LangGuard, is_filler, too_short, Translator, lang_of
+from .translate import Joiner, LangGuard, Stabilizer, is_filler, too_short, Translator, lang_of
 
 SUPPORT_URL = "https://steve19860004.github.io/timeline-macrodroid-guide/support.html?app=subtitlepc"
 ISSUE_URL = "https://github.com/steve19860004/live-subtitle-pc/issues/new/choose"
@@ -61,6 +61,7 @@ class Controller:
         self.latest_live = None
         self.live_seq = self.final_seq = 0
         self.join = Joiner()
+        self.steady = Stabilizer()
         self.guard = LangGuard()
         self.log = transcript.Transcript()
         self.ins = Insight(self.cfg)
@@ -231,10 +232,37 @@ class Controller:
         return done
 
     def _flush(self):
-        """把湊好的一句交給 AI 潤稿"""
+        """湊好的一句：已經先顯示過翻譯的交給 AI 潤稿，還沒翻的現在整句翻"""
         text, zh, at, lang = self.join.take()
         if zh:
             self.polish.put(text, zh, self._polished(at, text, lang))
+        elif text and not is_filler(text, lang):
+            self._finish(text, lang, at)
+
+    def _to_zh(self, text, lang):
+        return s2t.convert(text) if lang == "zh" else self.trans.translate(text, lang) if self.trans else ""
+
+    def _finish(self, text, lang, at):
+        """整句定稿：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯"""
+        zh = self.gem.translate(text, lang) if lang != "zh" else None
+        if zh is None:
+            zh = self._to_zh(text, lang)
+        orig = "" if lang == "zh" else text
+        self.steady.reset()
+        if self.running:
+            self.b.final.emit(orig, zh, True)
+        self.final_seq += 1
+        self.log.write(at, orig, zh)
+        self.ins.subtitle(zh, lang)
+
+    def _preview(self, text, lang):
+        """講到一半：把前面湊到一半的接在前面一起翻，畫面才不會一直換短句"""
+        if self.join.parts and self.join.lang == lang and not self.join.shown():
+            text = self.join.preview(text)
+        if lang != "zh" and (too_short(text, lang) or is_filler(text, lang)):
+            return None
+        zh = self._to_zh(text, lang)
+        return ("" if lang == "zh" else text), zh if lang == "zh" else self.steady.update(zh)
 
     def _translate_worker(self):
         while True:
@@ -253,40 +281,46 @@ class Controller:
                         continue  # 已經有更新的句子，丟掉舊的即時字幕
                     _, text, tag = lv
                     lang = lang_of(tag, text, self.cfg["lang"])
-                    if lang != "zh" and (too_short(text, lang) or is_filler(text, lang)):
-                        continue
-                    zh = s2t.convert(text) if lang == "zh" else self.trans.translate(text, lang) if self.trans else ""
-                    if lv[0] == self.live_seq:
-                        self.b.live.emit("" if lang == "zh" else text, zh)
-                else:
-                    _, text, tag, dur = job
-                    lang = lang_of(tag, text, self.cfg["lang"])
-                    # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
-                    if is_filler(text, lang):
-                        if self.join.parts:          # 「We want to. / And.」這種接在句子中間的碎字，留給 AI 看
-                            self.join.add(text, "", None, lang, time.time())
-                        continue
-                    if self.guard.misheard(text, lang):
-                        continue
-                    if self.join.parts and self.join.lang != lang:
+                    r = self._preview(text, lang)
+                    if r and lv[0] == self.live_seq and self.running:
+                        self.b.live.emit(*r)
+                    continue
+                _, text, tag, dur = job
+                lang = lang_of(tag, text, self.cfg["lang"])
+                now = time.time()
+                if is_filler(text, lang):
+                    if self.join.parts:          # 「We want to. / And.」這種接在句子中間的碎字，一起看才有意義
+                        self.join.add(text, "", None, lang, now)
+                    continue
+                if self.guard.misheard(text, lang):
+                    continue
+                if self.join.parts and self.join.lang != lang:
+                    self._flush()
+                if lang == "zh":
+                    self._finish(text, lang, self.log.stamp("", text, dur))
+                    continue
+                if self.polish.enabled() and not self.gem.enabled():
+                    # 先顯示電腦翻譯，AI 潤好再換上去、再存檔
+                    if self.join.parts and not self.join.shown():
                         self._flush()
-                    zh = self.gem.translate(text, lang) if lang != "zh" else None
-                    local = zh is None and lang != "zh" and self.polish.enabled()
-                    if zh is None:
-                        zh = s2t.convert(text) if lang == "zh" else self.trans.translate(text, lang) if self.trans else ""
-                    orig = "" if lang == "zh" else text
-                    self.b.final.emit(orig, zh, True)
+                    zh = self._to_zh(text, lang)
+                    self.steady.reset()
+                    self.b.final.emit(text, zh, True)
                     self.final_seq += 1
-                    at = self.log.stamp(orig, zh, dur)
-                    if local:                      # 先顯示上面的翻譯，AI 潤好再換上去、再存檔
-                        self.join.add(text, zh, at, lang, time.time())
-                        if self.join.ready(time.time()):
-                            self._flush()
-                    else:
-                        if self.join.parts:        # AI 剛好停用：先把湊到一半的那句存好，順序才對
-                            self._flush()
-                        self.log.write(at, orig, zh)
-                        self.ins.subtitle(zh, lang)
+                    self.join.add(text, zh, self.log.stamp(text, zh, dur), lang, now)
+                elif dur <= 0:                   # 讀畫面字幕：本來就是一整句，不用湊
+                    self._finish(text, lang, self.log.stamp(text, "", dur))
+                    continue
+                else:                            # 碎句先湊成一句再翻；還沒湊好就先當「講到一半」顯示
+                    if self.join.shown():        # AI 剛好停用：先把湊到一半的那句存好，順序才對
+                        self._flush()
+                    self.join.add(text, "", self.log.stamp(text, "", dur), lang, now)
+                if self.join.ready(time.time()):
+                    self._flush()
+                elif not self.join.shown() and self.cfg["live_mode"] != "stable":     # 選「講完一句才顯示」就等湊好再出
+                    r = self._preview("", lang)
+                    if r and self.running and not self.latest_live:
+                        self.b.live.emit(*r)
             except Exception as e:
                 self.b.notice.emit(f"翻譯錯誤：{e}")
 

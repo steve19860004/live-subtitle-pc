@@ -128,6 +128,37 @@ shot("1_預設")
 begin()
 c._on_final("We want to build a better world together today.", "en", 2.0)
 assert spin(3, lambda: len(saved()) == 1), "沒開 AI 時字幕應該立刻存檔"
+# 停頓造成的碎句：先湊成一句才定稿，不會存成兩句；講到一半時前面那段要留在畫面上
+shown = []
+c.b.live.connect(lambda o, z: shown.append(o))
+n0 = len(saved())
+c._on_final("We really want to.", "en", 1.0)
+spin(0.8)
+assert len(saved()) == n0 and shown and shown[-1].startswith("We really want to"), "還沒講完就定稿了"
+c._on_live("build a much better", "en")
+assert spin(2, lambda: shown[-1] == "We really want to build a much better"), shown
+c._on_final("build a much better world together.", "en", 2.0)
+assert spin(3, lambda: len(saved()) == n0 + 1), saved()
+c._on_final("Thank you all.", "en", 1.0)                     # 短句停頓一下就要自己定稿
+assert spin(5, lambda: len(saved()) == n0 + 2), "短句一直沒有定稿"
+c._on_final("今天天气很好我们一起出去玩", "zh", 1.0)                         # 中文不用等
+assert spin(1, lambda: len(saved()) == n0 + 3), "中文應該立刻定稿"
+c._on_final("And we also.", "en", 1.0)                        # 還沒湊好就按停止：不能不見
+spin(0.2)
+f = c.log.file
+c.stop()
+assert spin(3, lambda: len(transcript.lines(f)) == n0 + 4), "按停止時最後一句不見了"
+c.cfg["live_mode"] = "stable"                                 # 「講完一句才顯示」：半句不能先跑出來
+begin()
+shown.clear()
+c._on_final("We really want to.", "en", 1.0)
+spin(0.8)
+assert not shown, "選了講完一句才顯示，卻先出現半句"
+c.stop()
+c.cfg["live_mode"] = "smooth"
+begin()
+c._on_final("We want to build a better world together today.", "en", 2.0)
+assert spin(3, lambda: len(saved()) == 1)
 p.ai.pol.setChecked(True)
 assert spin(5, lambda: p.ai.b_site.isVisible()), p.ai.setup.state
 assert p.ai.setup.state == "missing" and p.ai.need.isVisible() and not p.ai.b_pull.isVisible()
@@ -159,6 +190,7 @@ c.stop()
 # --- 4. 太慢自動停用，字幕不中斷 ---
 polish.TOO_SLOW, STATE["delay"] = 0.05, 0.2
 begin()
+assert spin(5, c.polish.enabled), "模型還沒找好"
 for i in range(5):
     c._on_final(f"This is the number {i} long sentence of the video today.", "en", 2.0)
     n = i + 1
