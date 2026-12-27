@@ -317,7 +317,7 @@ class Controller:
                     self.join.add(text, "", self.log.stamp(text, "", dur), lang, now)
                 if self.join.ready(time.time()):
                     self._flush()
-                elif not self.join.shown():
+                elif not self.join.shown() and self.cfg["live_mode"] != "stable":     # 選「講完一句才顯示」就等湊好再出
                     r = self._preview("", lang)
                     if r and self.running and not self.latest_live:
                         self.b.live.emit(*r)

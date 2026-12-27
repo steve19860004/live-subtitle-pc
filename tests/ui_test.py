@@ -148,6 +148,14 @@ spin(0.2)
 f = c.log.file
 c.stop()
 assert spin(3, lambda: len(transcript.lines(f)) == n0 + 4), "按停止時最後一句不見了"
+c.cfg["live_mode"] = "stable"                                 # 「講完一句才顯示」：半句不能先跑出來
+begin()
+shown.clear()
+c._on_final("We really want to.", "en", 1.0)
+spin(0.8)
+assert not shown, "選了講完一句才顯示，卻先出現半句"
+c.stop()
+c.cfg["live_mode"] = "smooth"
 begin()
 c._on_final("We want to build a better world together today.", "en", 2.0)
 assert spin(3, lambda: len(saved()) == 1)
