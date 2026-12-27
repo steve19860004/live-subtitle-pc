@@ -1,6 +1,7 @@
 """NLLB-200（CTranslate2 int8）電腦上離線翻譯：20 多種語言 → 繁體中文，再轉台灣用語。"""
 import re
 import threading
+from collections import OrderedDict
 
 from . import models, s2t
 
@@ -104,9 +105,19 @@ class Joiner:
         self.parts.append((text, zh, at))
         self.lang, self.last = lang, now
 
+    def shown(self):
+        """這幾段已經各自翻好顯示過了（AI 潤稿模式）"""
+        return any(p[1] for p in self.parts)
+
     def words(self):
         t = " ".join(p[0] for p in self.parts)
         return len(t.split()) if self.lang not in NO_SPACE and self.lang != "ko" else len(re.sub(r"[\W_]", "", t)) / 2
+
+    def preview(self, more=""):
+        """湊到一半的句子＋正在講的這段（只給畫面看，不會記下來）"""
+        gap = "" if self.lang in NO_SPACE else " "
+        ps = [p[0].strip() for p in self.parts] + ([more.strip()] if more.strip() else [])
+        return gap.join(p if i == len(ps) - 1 else p.rstrip(".") for i, p in enumerate(ps))
 
     def ready(self, now, speaking=False):
         """speaking＝對方已經開口講下一段：不算停頓，等那一段講完再一起翻"""
@@ -127,6 +138,34 @@ class Joiner:
         at = (ats[0][0], ats[0][1], ats[-1][2]) if ats else None
         zh = "，".join(p[1].strip("，。 ") for p in ps if p[1])
         return text, zh, at, self.lang
+
+
+class Stabilizer:
+    """防跳字：「講到一半」的翻譯每次都會重翻，前面的字常常換來換去。
+    新翻譯只是往後接就直接顯示；想改掉已經顯示的字，要連續兩次都這樣翻才換（最多慢一輪）。
+    中文沒有空格，所以一個字一個字比，不像英文可以用單字比。"""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.shown = self.prev = ""
+
+    @staticmethod
+    def same(a, b):
+        n = 0
+        for x, y in zip(a, b):
+            if x != y:
+                break
+            n += 1
+        return n
+
+    def update(self, zh):
+        prev, self.prev = self.prev, zh
+        at = self.same(self.shown, zh)
+        if at >= len(self.shown) or self.same(prev, zh) > at:     # 只是變長，或上一次也這樣翻
+            self.shown = zh
+        return self.shown
 
 
 class LangGuard:
@@ -157,6 +196,7 @@ class Translator:
         self._tr = None
         self._sp = None
         self._lock = threading.Lock()
+        self._done = OrderedDict()      # 翻過的片段：句子越講越長時，前面講完的不用重翻，字也不會變
 
     def load(self):
         import ctranslate2
@@ -175,10 +215,18 @@ class Translator:
         if not ps:
             return ""
         with self._lock:
-            batch = [[src] + self._sp.encode(p, out_type=str) + ["</s>"] for p, _ in ps]
-            # 實測：NLLB 輸出「簡體」比直接輸出繁體完整很多（繁體常漏翻），所以先翻簡體再轉台灣繁體
-            r = self._tr.translate_batch(batch, target_prefix=[["zho_Hans"]] * len(batch), beam_size=4,
-                                         max_decoding_length=160, repetition_penalty=1.1)
-            outs = [tidy(self._sp.decode(x.hypotheses[0][1:])) for x in r]
+            todo = list(dict.fromkeys(p for p, _ in ps if (src, p) not in self._done))
+            if todo:
+                batch = [[src] + self._sp.encode(p, out_type=str) + ["</s>"] for p in todo]
+                # 實測：NLLB 輸出「簡體」比直接輸出繁體完整很多（繁體常漏翻），所以先翻簡體再轉台灣繁體
+                r = self._tr.translate_batch(batch, target_prefix=[["zho_Hans"]] * len(batch), beam_size=4,
+                                             max_decoding_length=160, repetition_penalty=1.1)
+                for p, x in zip(todo, r):
+                    self._done[(src, p)] = tidy(self._sp.decode(x.hypotheses[0][1:]))
+            outs = [self._done[(src, p)] for p, _ in ps]
+            for p, _ in ps:
+                self._done.move_to_end((src, p))
+            while len(self._done) > 300:
+                self._done.popitem(last=False)
         zh = "".join(o + ("" if o[-1] in "？！" else sep) for o, (_, sep) in zip(outs, ps) if o).rstrip("。，")
         return s2t.convert(zh)

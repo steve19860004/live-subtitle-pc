@@ -1,0 +1,59 @@
+name: bench
+# 改版前後的字幕品質比較，只在 dev- 分支跑
+on:
+  push:
+    branches: ['dev-**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix: { lang: [en, ja] }
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: main, path: old }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Install
+        run: |
+          pip install sherpa-onnx==2.0.3 ctranslate2 sentencepiece "numpy<2.3" PySide6-Essentials soundcard==0.4.6 psutil soundfile sacrebleu
+          sudo apt-get update -q && sudo apt-get install -y -q libegl1 libgl1 libpulse0 pulseaudio >/dev/null; pulseaudio --start || true
+      - name: Download
+        run: |
+          set -e
+          M=~/LiveSubtitlePC/models; mkdir -p $M/asr $M/mt
+          SV=https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main
+          MT=https://huggingface.co/JustFrederik/nllb-200-distilled-600M-ct2-int8/resolve/main
+          for f in tokens.txt model.int8.onnx; do curl -fsSL -o $M/asr/$f $SV/$f; done
+          for f in config.json shared_vocabulary.txt sentencepiece.bpe.model model.bin; do curl -fsSL -o $M/mt/$f $MT/$f; done
+          for d in . old; do curl -fsSL -o $d/assets/silero_vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx; done
+          S=${{ matrix.lang == 'en' && 'en_us' || 'ja_jp' }}
+          F=https://huggingface.co/datasets/google/fleurs/resolve/main/data
+          mkdir -p /tmp/fleurs/$S /tmp/fleurs/cmn_hans_cn
+          curl -fsSL -o /tmp/fleurs/$S/dev.tsv $F/$S/dev.tsv
+          curl -fsSL -o /tmp/fleurs/cmn_hans_cn/dev.tsv $F/cmn_hans_cn/dev.tsv
+          curl -fsSL $F/$S/audio/dev.tar.gz | tar xz -C /tmp/fleurs/$S
+          ls /tmp/fleurs/$S | head
+      - name: 改版前（main）
+        env: { LOCALAPPDATA: /home/runner }
+        run: python -u tests/bench.py old ${{ matrix.lang }} 40 old.json
+      - name: 改版後
+        env: { LOCALAPPDATA: /home/runner }
+        run: python -u tests/bench.py . ${{ matrix.lang }} 40 new.json
+      - name: 明細
+        if: always()
+        run: |
+          python - <<'P'
+          import json,os
+          for f in ("old.json","new.json"):
+              if os.path.exists(f): print(f, json.dumps(json.load(open(f))["結果"], ensure_ascii=False))
+          if os.path.exists("new.json"):
+              a,b=json.load(open("old.json"))["明細"],json.load(open("new.json"))["明細"]
+              for x,y in list(zip(a,b))[:14]:
+                  print("\n原文",x["原文"]); print(" 參考",x["參考"]); print(" 舊  "," ｜ ".join(x["字幕"])); print(" 新  "," ｜ ".join(y["字幕"])); print(" 聽到"," ｜ ".join(x["聽到"]))
+          P
