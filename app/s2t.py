@@ -43,4 +43,29 @@ def convert(s: str) -> str:
         return s
     warm_up()
     st, tw, cu = _dicts
-    return _apply(cu, _apply(tw, _apply(st, s)))
+    return tidy_tw(_apply(cu, _apply(tw, _apply(st, s))))
+
+
+def tidy_tw(s: str) -> str:
+    """台灣寫法：羣→群、萬億→兆"""
+    return s.replace("羣", "群").replace("萬億", "兆")
+
+
+def ensure_tw(s: str) -> str:
+    """AI 或 Whisper 的輸出多半已經是繁體；再轉一次會變成「演演算法」。有簡體字才整句轉"""
+    try:
+        s.encode("cp950")
+        return tidy_tw(s)
+    except UnicodeEncodeError:
+        pass
+    if any("\u4e00" <= c <= "\u9fff" and not _big5(c) for c in s):
+        return convert(s).replace("演演算法", "演算法")
+    return tidy_tw(s)
+
+
+def _big5(c):
+    try:
+        c.encode("cp950")
+        return True
+    except UnicodeEncodeError:
+        return False

@@ -27,6 +27,15 @@ for text, lang in [("How are you doing today? I can't believe we finally made it
     print(lang, "→", zh)
     assert zh and any("一" <= c <= "鿿" for c in zh), zh
 
+# 網友回報：字幕出現「⁇」。NLLB 不認得的字要補回來
+for text, lang, want in [("It costs £1 at the store.", "en", "英鎊"), ("20 livres sterling, s'il vous plaît.", "fr", "英鎊"),
+                         ("I was so surprised when I saw it.", "en", "驚訝"), ("He makes a lot of money from streaming.", "en", "賺"),
+                         ("びっくりした！お金を稼ぎたい。", "ja", "賺"), ("That was a clutch play, he is cracked!", "en", ""),
+                         ("My sister bakes croissants and doughnuts every Sunday.", "en", "")]:
+    zh = t.translate(text, lang)
+    print("unk", lang, text, "→", zh)
+    assert zh and "⁇" not in zh and "??" not in zh and want in zh, zh
+
 import sherpa_onnx  # noqa: E402
 d = models.group_dir("asr")
 rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"),

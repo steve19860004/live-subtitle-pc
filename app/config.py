@@ -16,6 +16,12 @@ DEFAULTS = {
     "region": None,          # 手動框的字幕範圍 [l, t, r, b]（比例），None = 自動找
     "region_auto": True,
     "only_proc": "",         # 只聽這個程式的聲音（例如 chrome.exe），空字串＝整台電腦
+    "local_tr": False,       # 本機 AI 潤稿翻譯（選用，需要 Ollama 和顯示卡）
+    "factcheck": False,      # 即時查證（會把搜尋關鍵字送到維基百科、GDELT）
+    "search_key": "",        # 選用：Ollama 網頁搜尋金鑰
+    "insight": False,        # AI 重點（選用，需要 Ollama 和顯示卡）
+    "insight_model": "",     # 空字串＝自動挑裝好的模型
+    "insight_pos": None,
     "gemini_tr": False,      # Gemini 輔助翻譯（只送辨識好的文字）
     "gemini_key": "",
     "gemini_model": "gemini-3.5-flash-lite",
